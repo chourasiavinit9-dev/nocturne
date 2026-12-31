@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nocturne</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100vh; overflow: hidden;
+    background: #1e2f4d; color: #f6ead0;
+    font-family: Georgia, serif;
+  }
+  canvas { position: fixed; inset: 0; cursor: pointer; }
+  header, footer { position: fixed; left: 20px; right: 20px; pointer-events: none; }
+  header { top: 14px; }
+  footer { bottom: 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  footer > * { pointer-events: auto; }
+  h1 { margin: 0; font: bold 34px "Bradley Hand", "Comic Sans MS", cursive; }
+  header p { margin: 2px 0 0; font-size: 15px; }
+  button, select {
+    padding: 8px 14px; font: inherit; color: #f6ead0;
+    background: #16233a; border: 2px solid #f6ead0;
+    border-radius: 12px 8px 14px 7px; cursor: pointer;
+  }
+  #play { background: #f2b84b; color: #16233a; font-weight: bold; }
+  .voice.on { background: var(--c); color: #16233a; }
+  .voice { border-color: var(--c); }
+  input[type=range] { width: 95px; accent-color: #f2b84b; }
+</style>
+</head>
+<body>
+<canvas id="sky"></canvas>
+<header>
+  <h1>Nocturne</h1>
+  <p>Click to add a star. Click it again to remove it. Higher stars make higher notes.</p>
+</header>
+<footer>
+  <button id="play">Play</button>
+  <button class="voice on" style="--c:#f2b84b">Bell</button>
+  <button class="voice" style="--c:#96cdb4">Pluck</button>
+  <button class="voice" style="--c:#f08269">Hum</button>
+  <label>Mood
+    <select id="mood">
+      <option value="0">Calm</option>
+      <option value="1">Wistful</option>
+      <option value="2">Strange</option>
+    </select>
+  </label>
+  <label>Tempo <input id="tempo" type="range" min="60" max="160" value="96"></label>
+  <button id="clear">Clear</button>
+  <button id="save">Save PNG</button>
+</footer>
+
+<script>
+const STEPS = 16, ROWS = 12;
+const VOICES = [
+  { color: '#f2b84b', wave: 'sine', mult: 2, dur: 1.2 },
+  { color: '#96cdb4', wave: 'triangle', mult: 1, dur: 0.45 },
+  { color: '#f08269', wave: 'sine', mult: 0.5, dur: 1.6 }
+];
+const SCALES = [[0, 2, 4, 7, 9], [0, 3, 5, 7, 10], [0, 2, 3, 7, 8]];
+
+const canvas = document.getElementById('sky');
+const ctx = canvas.getContext('2d');
+const playBtn = document.getElementById('play');
+const voiceBtns = document.querySelectorAll('.voice');
+const moodEl = document.getElementById('mood');
+const tempoEl = document.getElementById('tempo');
+
+let stars = [
+  { v: 0, col: 1, row: 7 }, { v: 0, col: 4, row: 9 }, { v: 0, col: 7, row: 6 },
+  { v: 0, col: 11, row: 10 }, { v: 0, col: 14, row: 5 },
+  { v: 1, col: 2, row: 4 }, { v: 1, col: 6, row: 5 }, { v: 1, col: 10, row: 3 },
+  { v: 2, col: 0, row: 2 }, { v: 2, col: 8, row: 1 }, { v: 2, col: 13, row: 3 }
+];
+
+let voice = 0, step = 0, playing = false, timer = null, ac = null;
+let w = 0, h = 0;
+
+function pos(s) {
+  return {
+    x: (s.col + 0.5) / STEPS * (w - 80) + 40,
+    y: (ROWS - s.row - 0.5) / ROWS * (h - 190) + 95
+  };
+}
+
+function playNote(s) {
+  if (!ac) ac = new AudioContext();
+  ac.resume();
+  const v = VOICES[s.v];
+  const scale = SCALES[Number(moodEl.value)];
+  const semi = Math.floor(s.row / 5) * 12 + scale[s.row % 5];
+  const osc = ac.createOscillator();
+  const gain = ac.createGain();
+  osc.type = v.wave;
+  osc.frequency.value = 130.8 * v.mult * Math.pow(2, semi / 12);
+  gain.gain.setValueAtTime(0.2, ac.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + v.dur);
+  osc.connect(gain);
+  gain.connect(ac.destination);
+  osc.start();
+  osc.stop(ac.currentTime + v.dur);
+  s.lit = Date.now();
+}
+
+function drawStar(x, y, r, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const rad = i % 2 ? r * 0.45 : r;
+    const a = i * Math.PI / 5 - Math.PI / 2;
+    ctx.lineTo(x + Math.cos(a) * rad, y + Math.sin(a) * rad);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+function draw() {
+  ctx.fillStyle = '#1e2f4d';
+  ctx.fillRect(0, 0, w, h);
+
+  // rough crayon lines in the sky
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 240; i++) {
+    const x = (i * 97) % w, y = (i * 53) % h;
+    ctx.strokeStyle = i % 2 ? 'rgba(120,150,190,0.08)' : 'rgba(8,16,34,0.12)';
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + 42, y - 20);
+    ctx.stroke();
+  }
+
+  // hills + small house
+  ctx.fillStyle = '#35524f';
+  ctx.beginPath(); ctx.moveTo(0, h);
+  for (let x = 0; x <= w + 20; x += 20) ctx.lineTo(x, h - 85 + Math.sin(x / 200) * 14);
+  ctx.lineTo(w, h); ctx.fill();
+
+  const hx = w * 0.8, hy = h - 85 + Math.sin(hx / 200) * 14;
+  ctx.fillStyle = '#182a33';
+  ctx.fillRect(hx - 16, hy - 22, 32, 26);
+  ctx.beginPath(); ctx.moveTo(hx - 22, hy - 20); ctx.lineTo(hx, hy - 40); ctx.lineTo(hx + 22, hy - 20); ctx.fill();
+  ctx.fillStyle = '#f2b84b';
+  ctx.fillRect(hx - 7, hy - 14, 9, 9);
+
+  ctx.fillStyle = '#182a33';
+  ctx.beginPath(); ctx.moveTo(0, h);
+  for (let x = 0; x <= w + 20; x += 20) ctx.lineTo(x, h - 52 + Math.sin(x / 140) * 12);
+  ctx.lineTo(w, h); ctx.fill();
+
+  // playhead bar
+  if (playing) {
+    const px = (step + 0.5) / STEPS * (w - 80) + 40;
+    ctx.fillStyle = 'rgba(246,234,208,0.12)';
+    ctx.fillRect(px - 22, 85, 44, h - 170);
+  }
+
+  // dashed constellation lines
+  ctx.setLineDash([8, 6]);
+  VOICES.forEach((v, idx) => {
+    const group = stars.filter(s => s.v === idx).sort((a, b) => a.col - b.col);
+    ctx.strokeStyle = v.color;
+    ctx.globalAlpha = 0.5;
+    ctx.beginPath();
+    for (let i = 1; i < group.length; i++) {
+      const a = pos(group[i - 1]), b = pos(group[i]);
+      ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+    }
+    ctx.stroke();
+  });
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+
+  // stars
+  const now = Date.now();
+  stars.forEach(s => {
+    const p = pos(s);
+    const glow = s.lit && now - s.lit < 500 ? 6 : 0;
+    drawStar(p.x, p.y, 9 + glow, VOICES[s.v].color);
+  });
+
+  requestAnimationFrame(draw);
+}
+
+function resize() {
+  w = canvas.width = window.innerWidth;
+  h = canvas.height = window.innerHeight;
+}
+
+canvas.addEventListener('click', e => {
+  const hit = stars.find(s => {
+    const p = pos(s);
+    return Math.hypot(p.x - e.clientX, p.y - e.clientY) < 16;
+  });
+  if (hit) {
+    stars = stars.filter(s => s !== hit);
+  } else {
+    const col = Math.max(0, Math.min(STEPS - 1, Math.floor((e.clientX - 40) / (w - 80) * STEPS)));
+    const row = Math.max(0, Math.min(ROWS - 1, ROWS - 1 - Math.floor((e.clientY - 95) / (h - 190) * ROWS)));
+    const star = { v: voice, col, row };
+    stars.push(star);
+    playNote(star);
+  }
+});
+
+playBtn.addEventListener('click', () => {
+  playing = !playing;
+  playBtn.textContent = playing ? 'Pause' : 'Play';
+  clearTimeout(timer);
+  if (playing) {
+    const loop = () => {
+      stars.forEach(s => { if (s.col === step) playNote(s); });
+      timer = setTimeout(() => {
+        step = (step + 1) % STEPS;
+        loop();
+      }, 30000 / Number(tempoEl.value));
+    };
+    loop();
+  }
+});
+
+voiceBtns.forEach((btn, i) => btn.addEventListener('click', () => {
+  voice = i;
+  voiceBtns.forEach(b => b.classList.toggle('on', b === btn));
+}));
+
+document.getElementById('clear').addEventListener('click', () => { stars = []; });
+document.getElementById('save').addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.href = canvas.toDataURL('image/png');
+  a.download = 'nocturne.png';
+  a.click();
+});
+
+window.addEventListener('resize', resize);
+resize();
+draw();
+</script>
+</body>
+</html>
